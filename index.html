@@ -24,7 +24,7 @@
   .chip { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 12px); z-index: 4; font-size: 13px; padding: 9px 14px; border: 0; border-radius: 999px; background: rgba(15,10,30,.7); color: #f3e8ff; box-shadow: 0 0 14px rgba(168,85,247,.5); cursor: pointer; display: none; }
   #switch { right: 12px; }
   #scale { left: 12px; }
-  #status { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 60px); left: 50%; transform: translateX(-50%); z-index: 3; font-size: 13px; opacity: .85; pointer-events: none; display: none; background: rgba(15,10,30,.5); padding: 4px 12px; border-radius: 999px; }
+  #status { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 60px); left: 50%; transform: translateX(-50%); z-index: 3; font-size: 13px; opacity: .85; pointer-events: none; display: none; background: rgba(15,10,30,.5); padding: 4px 12px; border-radius: 999px; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -44,7 +44,6 @@
 <div id="status"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
-<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
 <script>
 (() => {
   const canvas = document.getElementById('stage');
@@ -57,9 +56,10 @@
   const switchBtn = document.getElementById('switch');
   const scaleBtn = document.getElementById('scale');
   const btn = document.getElementById('btn');
-  const DPR = Math.min(window.devicePixelRatio || 1, 2);
+  const DPR = Math.min(window.devicePixelRatio || 1, 1.5);
   const MAX_STRINGS = 6;
   const PENTA = [0, 2, 4, 7, 9];
+  const PINCH_DIST = 0.08;
 
   let W = 0, H = 0;
   function resize() {
@@ -71,11 +71,11 @@
 
   // ---------- State ----------
   let facing = 'user';
-  let strings = [];              // locked strings: {a, b, freq, amp, glow, hue}
+  let strings = [];
   let nextHue = 260;
-  let liveA = null, liveB = null;
   let hands = [];
   let prevTips = [];
+  let lastPair = null;             // last frame where both index fingers were seen
   let pinchWasDown = false, bothWasDown = false;
   let quantize = false;
   let particles = [];
@@ -101,37 +101,25 @@
   function pluck(freq, strength) {
     if (!audio) return;
     const t = audio.currentTime;
-    const dur = 2.2;
+    const dur = 2.0;
     const out = audio.createGain();
     out.connect(master);
     out.gain.setValueAtTime(0.0001, t);
     out.gain.exponentialRampToValueAtTime(0.32 * (0.4 + strength * 0.6), t + 0.008);
     out.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-
     const filter = audio.createBiquadFilter();
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(900 + strength * 3500, t);
     filter.frequency.exponentialRampToValueAtTime(400, t + dur);
     filter.connect(out);
-
-    [[1, 1], [2, 0.5], [3, 0.25], [4, 0.12]].forEach(([mult, amp]) => {
+    [[1, 1], [2, 0.5], [3, 0.25]].forEach(([mult, amp]) => {
       const o = audio.createOscillator();
       o.type = mult === 1 ? 'sawtooth' : 'sine';
       o.frequency.value = freq * mult;
-      o.detune.value = (Math.random() - 0.5) * 8;
       const g = audio.createGain(); g.gain.value = amp * 0.5;
       o.connect(g); g.connect(filter);
       o.start(t); o.stop(t + dur + 0.1);
     });
-
-    const len = Math.floor(audio.sampleRate * 0.02);
-    const buf = audio.createBuffer(1, len, audio.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
-    const noise = audio.createBufferSource(); noise.buffer = buf;
-    const ng = audio.createGain(); ng.gain.value = 0.15 * strength;
-    noise.connect(ng); ng.connect(out);
-    noise.start(t);
   }
 
   function playChime(freq) {
@@ -170,23 +158,17 @@
   function toScreen(p) { return { x: (facing === 'user' ? 1 - p.x : p.x) * W, y: p.y * H }; }
   function side(px, py, ax, ay, bx, by) { return (bx - ax) * (py - ay) - (by - ay) * (px - ax); }
   function clamp01(v) { return Math.max(0, Math.min(1, v)); }
-
-  // Distance between two index tips -> frequency (110 Hz to 550 Hz)
   function freqFromDistance(a, b) {
     const d = Math.hypot(b.x - a.x, b.y - a.y) / W;
     return 110 + clamp01((d - 0.05) / 0.6) * 440;
   }
-
-  // Snap to nearest note of a pentatonic scale when the scale is on
   function snap(f) {
     if (!quantize) return f;
     let best = f, bd = Infinity;
-    for (let o = -2; o <= 3; o++) {
-      for (const s of PENTA) {
-        const c = 110 * Math.pow(2, o + s / 12);
-        const d = Math.abs(Math.log2(c / f));
-        if (d < bd) { bd = d; best = c; }
-      }
+    for (let o = -2; o <= 3; o++) for (const s of PENTA) {
+      const c = 110 * Math.pow(2, o + s / 12);
+      const d = Math.abs(Math.log2(c / f));
+      if (d < bd) { bd = d; best = c; }
     }
     return best;
   }
@@ -201,7 +183,7 @@
   }
 
   function drawVideo() {
-    if (video.readyState < 2) return;
+    if (video.readyState < 2 || !video.videoWidth) return;
     ctx.save();
     ctx.globalAlpha = 0.75;
     if (facing === 'user') { ctx.translate(W, 0); ctx.scale(-1, 1); }
@@ -212,11 +194,10 @@
     ctx.restore();
   }
 
-  // Draw a string. sag = how much it hangs down (px), amp = vibration amplitude
   function drawString(a, b, amp, phase, sag, hue, alpha) {
     const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
     const nx = -(b.y - a.y) / len, ny = (b.x - a.x) / len;
-    const N = 70;
+    const N = 60;
     const layers = [
       { w: 16, c: `hsla(${hue}, 95%, 65%, ${0.18 * alpha})` },
       { w: 6,  c: `hsla(${hue}, 95%, 75%, ${0.55 * alpha})` },
@@ -226,8 +207,7 @@
       ctx.beginPath();
       for (let i = 0; i <= N; i++) {
         const u = i / N;
-        const env = Math.sin(Math.PI * u);
-        const wave = env * amp * Math.sin(phase + u * Math.PI * 3);
+        const wave = Math.sin(Math.PI * u) * amp * Math.sin(phase + u * Math.PI * 3);
         const sagY = sag * 4 * u * (1 - u);
         const x = a.x + (b.x - a.x) * u + nx * wave;
         const y = a.y + (b.y - a.y) * u + ny * wave + sagY;
@@ -236,7 +216,6 @@
       ctx.lineWidth = L.w; ctx.strokeStyle = L.c; ctx.lineCap = 'round';
       ctx.stroke();
     });
-    // Small anchor dots at the ends
     [a, b].forEach(p => {
       ctx.beginPath(); ctx.fillStyle = `hsla(${hue}, 100%, 85%, ${alpha})`;
       ctx.arc(p.x, p.y, 4, 0, Math.PI * 2); ctx.fill();
@@ -247,7 +226,7 @@
     hands.forEach(h => {
       ctx.save();
       ctx.shadowColor = h.pinch ? '#f0abfc' : '#4ade80';
-      ctx.shadowBlur = 12;
+      ctx.shadowBlur = 10;
       h.landmarks.forEach((p, i) => {
         ctx.beginPath();
         ctx.fillStyle = i === 8 ? '#fde68a' : 'rgba(74,222,128,0.85)';
@@ -260,7 +239,7 @@
 
   function burst(x, y, strength, hue) {
     const colors = [`hsl(${hue}, 100%, 90%)`, '#f0abfc', '#c4b5fd', '#fde68a'];
-    for (let k = 0; k < 18; k++) {
+    for (let k = 0; k < 14; k++) {
       const ang = Math.random() * Math.PI * 2;
       const sp = 1 + Math.random() * 4 * (0.5 + strength);
       particles.push({ x, y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp - 1,
@@ -271,7 +250,7 @@
   function drawParticles() {
     particles = particles.filter(p => p.life > 0);
     particles.forEach(p => {
-      p.x += p.vx; p.y += p.vy; p.vy += 0.08; p.life -= 0.03;
+      p.x += p.vx; p.y += p.vy; p.vy += 0.08; p.life -= 0.04;
       ctx.globalAlpha = Math.max(0, p.life);
       ctx.fillStyle = p.color;
       ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
@@ -288,11 +267,11 @@
     }
   }
 
-  // ---------- Frame logic ----------
+  // ---------- Frame logic (runs whenever tracking returns results) ----------
   function onResults(results) {
     hands = (results.multiHandLandmarks || []).map(lm => {
       const landmarks = lm.map(toScreen);
-      const pinch = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y) < 0.05;
+      const pinch = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y) < PINCH_DIST;
       return { landmarks, pinch, tip: landmarks[8] };
     });
 
@@ -300,14 +279,17 @@
     const dt = Math.min(0.05, (now - lastFrame) / 1000); lastFrame = now;
     stringPhase += dt * 40;
 
-    // Background
     ctx.clearRect(0, 0, W, H);
     background();
     drawVideo();
     ctx.fillStyle = 'rgba(7,6,13,0.08)';
     ctx.fillRect(0, 0, W, H);
 
-    // Gestures: pinch to hang a string, both pinched together to clear all
+    // Remember the last place where both index fingers were visible
+    if (hands.length === 2) {
+      lastPair = { a: { x: hands[0].tip.x, y: hands[0].tip.y }, b: { x: hands[1].tip.x, y: hands[1].tip.y }, t: now };
+    }
+
     const anyPinch = hands.some(h => h.pinch);
     const bothPinch = hands.length === 2 && hands.every(h => h.pinch);
 
@@ -315,21 +297,17 @@
       strings.forEach(s => burst((s.a.x + s.b.x) / 2, (s.a.y + s.b.y) / 2, 0.8, s.hue));
       strings = [];
       if (audio) playChime(220);
-    } else if (anyPinch && !pinchWasDown && !bothPinch && hands.length === 2) {
+    } else if (anyPinch && !pinchWasDown && !bothPinch && lastPair && now - lastPair.t < 1000) {
+      // Hang a string using the last known positions of both index fingers
       if (strings.length >= MAX_STRINGS) strings.shift();
-      const a = { x: hands[0].tip.x, y: hands[0].tip.y };
-      const b = { x: hands[1].tip.x, y: hands[1].tip.y };
+      const { a, b } = lastPair;
       const freq = snap(freqFromDistance(a, b));
-      strings.push({ a, b, freq, amp: 0, glow: 0, hue: nextHue });
+      strings.push({ a: { ...a }, b: { ...b }, freq, amp: 0, glow: 0, hue: nextHue });
       nextHue = (nextHue + 55) % 360;
       if (audio) playChime(freq);
     }
     pinchWasDown = anyPinch;
     bothWasDown = bothPinch;
-
-    // Live preview string between the two index fingers
-    liveA = hands.length === 2 ? hands[0].tip : null;
-    liveB = hands.length === 2 ? hands[1].tip : null;
 
     // Pluck detection on hung strings
     if (hands.length > 0 && strings.length) {
@@ -364,25 +342,23 @@
       prevTips = [];
     }
 
-    // Draw strings
     strings.forEach(s => {
       s.amp *= Math.pow(0.02, dt);
       s.glow *= Math.pow(0.05, dt);
       drawString(s.a, s.b, s.amp, stringPhase + s.hue * 0.01, 22, s.hue, 0.6 + 0.4 * s.glow);
     });
 
-    // Draw live preview (dashed) while both index fingers are visible
-    if (liveA && liveB) {
+    // Live dashed preview between the two index fingers
+    if (hands.length === 2) {
       ctx.save();
       ctx.setLineDash([10, 10]);
-      ctx.strokeStyle = 'rgba(233,213,255,0.7)';
+      ctx.strokeStyle = anyPinch ? 'rgba(240,171,252,0.9)' : 'rgba(233,213,255,0.6)';
       ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(liveA.x, liveA.y); ctx.lineTo(liveB.x, liveB.y); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(hands[0].tip.x, hands[0].tip.y); ctx.lineTo(hands[1].tip.x, hands[1].tip.y); ctx.stroke();
       ctx.restore();
     }
 
-    // Drone follows the live or last hung string
-    const droneFreq = liveA && liveB ? snap(freqFromDistance(liveA, liveB))
+    const droneFreq = hands.length === 2 ? snap(freqFromDistance(hands[0].tip, hands[1].tip))
                     : (strings.length ? strings[strings.length - 1].freq : 110);
     updateDrone(droneFreq, hands.length > 0);
 
@@ -393,23 +369,48 @@
     if (hands.length > 0 && !hudHidden) { hud.classList.add('hide'); hudHidden = true; }
   }
 
-  // ---------- Camera / startup ----------
-  let handsModel = null, camera = null;
-  let facingLabelDone = false;
+  // ---------- Camera (own loop: works with rear camera and is lighter) ----------
+  let handsModel = null, stream = null, running = false, busy = false, lastSend = 0;
 
-  async function startCamera() {
-    if (camera) { try { await camera.stop(); } catch (e) {} camera = null; }
-    camera = new Camera(video, {
-      onFrame: async () => { await handsModel.send({ image: video }); },
-      width: 640, height: 480, facingMode: facing
-    });
-    await camera.start();
+  async function openCamera() {
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    const want = facing === 'user' ? 'user' : 'environment';
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { exact: want }, width: { ideal: 480 }, height: { ideal: 360 } }
+      });
+    } catch (e) {
+      if (e && (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError')) throw e;
+      // Fallback: let the device choose if the exact lens is not available
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: want, width: { ideal: 480 }, height: { ideal: 360 } }
+      });
+    }
+    video.srcObject = stream;
+    await video.play();
+  }
+
+  function loop(ts) {
+    requestAnimationFrame(loop);
+    if (!running || !handsModel || busy || video.readyState < 2) return;
+    if (ts - lastSend < 33) return;   // ~30 fps for tracking
+    busy = true; lastSend = ts;
+    handsModel.send({ image: video }).catch(() => {}).finally(() => { busy = false; });
   }
 
   switchBtn.addEventListener('click', async () => {
+    const prevFacing = facing;
     facing = facing === 'user' ? 'environment' : 'user';
     switchBtn.textContent = facing === 'user' ? 'الكاميرا الخلفية' : 'الكاميرا الأمامية';
-    try { await startCamera(); } catch (e) { errBox.textContent = 'تعذّر تبديل الكاميرا.'; }
+    try {
+      await openCamera();
+    } catch (e) {
+      facing = prevFacing;
+      switchBtn.textContent = facing === 'user' ? 'الكاميرا الخلفية' : 'الكاميرا الأمامية';
+      errBox.textContent = 'تعذّر فتح الكاميرا الخلفية على هذا الجهاز.';
+    }
   });
 
   scaleBtn.addEventListener('click', () => {
@@ -417,7 +418,7 @@
     scaleBtn.textContent = quantize ? 'السلم: خماسي' : 'السلم: حر';
   });
 
-  if (typeof Hands === 'undefined' || typeof Camera === 'undefined') {
+  if (typeof Hands === 'undefined') {
     btn.disabled = true;
     errBox.textContent = 'تعذّر تحميل مكتبة التتبع. تحقق من اتصال الإنترنت ثم أعد تحميل الصفحة.';
   }
@@ -433,10 +434,12 @@
       startDrone();
 
       handsModel = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${f}` });
-      handsModel.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.5 });
+      handsModel.setOptions({ maxNumHands: 2, modelComplexity: 0, minDetectionConfidence: 0.6, minTrackingConfidence: 0.5 });
       handsModel.onResults(onResults);
 
-      await startCamera();
+      await openCamera();
+      running = true;
+      requestAnimationFrame(loop);
       overlay.style.display = 'none';
       switchBtn.style.display = 'block';
       scaleBtn.style.display = 'block';
