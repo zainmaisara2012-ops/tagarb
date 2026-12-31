@@ -4,6 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>أوتار الإيماءات</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<meta name="theme-color" content="#7c3aed">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <style>
   :root { color-scheme: dark; }
   html, body { margin: 0; height: 100%; background: #07060d; overflow: hidden; font-family: system-ui, "Segoe UI", Tahoma, sans-serif; color: #f3e8ff; }
@@ -15,6 +20,7 @@
   #overlay p { margin: 0; max-width: 340px; line-height: 1.7; opacity: .9; }
   #btn { font-size: 18px; padding: 14px 34px; border: 0; border-radius: 999px; background: linear-gradient(90deg, #7c3aed, #db2777); color: #fff; cursor: pointer; box-shadow: 0 0 24px rgba(168,85,247,.6); }
   #err { color: #fca5a5; min-height: 1.5em; }
+  #switch { display: none; position: fixed; top: calc(env(safe-area-inset-top, 0px) + 12px); right: 12px; z-index: 4; font-size: 14px; padding: 10px 16px; border: 0; border-radius: 999px; background: rgba(15,10,30,.7); color: #f3e8ff; box-shadow: 0 0 14px rgba(168,85,247,.5); cursor: pointer; }
 </style>
 </head>
 <body>
@@ -27,6 +33,7 @@
   <div id="err"></div>
 </div>
 <video id="video" playsinline muted style="display:none"></video>
+<button id="switch">الكاميرا الخلفية</button>
 
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
@@ -131,13 +138,14 @@
   let stringAmp = 0, stringFreq = 0, stringPhase = 0;
   let lastFrame = performance.now();
   let hudHidden = false;
+  let facing = 'user';
 
   // Video background, drawn faintly mirrored
   function drawVideo() {
     if (video.readyState < 2) return;
     ctx.save();
-    ctx.globalAlpha = 0.22;
-    ctx.translate(W, 0); ctx.scale(-1, 1);
+    ctx.globalAlpha = 0.75;
+    if (facing === 'user') { ctx.translate(W, 0); ctx.scale(-1, 1); }
     const vw = video.videoWidth, vh = video.videoHeight;
     const scale = Math.max(W / vw, H / vh);
     const dw = vw * scale, dh = vh * scale;
@@ -153,7 +161,7 @@
     ctx.fillRect(0, 0, W, H);
   }
 
-  function toScreen(p) { return { x: (1 - p.x) * W, y: p.y * H }; }
+  function toScreen(p) { return { x: (facing === 'user' ? 1 - p.x : p.x) * W, y: p.y * H }; }
   function side(px, py, ax, ay, bx, by) { return (bx - ax) * (py - ay) - (by - ay) * (px - ax); }
 
   function drawString(a, b, amp, phase) {
@@ -233,7 +241,7 @@
     background();
     ctx.globalAlpha = 1;
     drawVideo();
-    ctx.fillStyle = 'rgba(7,6,13,0.35)';
+    ctx.fillStyle = 'rgba(7,6,13,0.08)';
     ctx.fillRect(0, 0, W, H);
 
     let active = false;
@@ -295,6 +303,23 @@
     errBox.textContent = 'تعذّر تحميل مكتبة التتبع. تحقق من اتصال الإنترنت ثم أعد تحميل الصفحة.';
   }
 
+  let handsModel = null, camera = null;
+
+  async function startCamera() {
+    if (camera) { try { await camera.stop(); } catch (e) {} camera = null; }
+    camera = new Camera(video, {
+      onFrame: async () => { await handsModel.send({ image: video }); },
+      width: 640, height: 480, facingMode: facing
+    });
+    await camera.start();
+  }
+
+  document.getElementById('switch').addEventListener('click', async () => {
+    facing = facing === 'user' ? 'environment' : 'user';
+    document.getElementById('switch').textContent = facing === 'user' ? 'الكاميرا الخلفية' : 'الكاميرا الأمامية';
+    try { await startCamera(); } catch (e) { errBox.textContent = 'تعذّر تبديل الكاميرا.'; }
+  });
+
   document.getElementById('btn').addEventListener('click', async () => {
     const btn = document.getElementById('btn');
     btn.disabled = true; errBox.textContent = 'جارٍ تشغيل الكاميرا...';
@@ -306,16 +331,13 @@
       await audio.resume();
       startDrone();
 
-      const hands = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${f}` });
-      hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.5 });
-      hands.onResults(onResults);
+      handsModel = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${f}` });
+      handsModel.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.5 });
+      handsModel.onResults(onResults);
 
-      const cam = new Camera(video, {
-        onFrame: async () => { await hands.send({ image: video }); },
-        width: 640, height: 480, facingMode: 'user'
-      });
-      await cam.start();
+      await startCamera();
       overlay.style.display = 'none';
+      document.getElementById('switch').style.display = 'block';
     } catch (e) {
       const denied = e && (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError');
       fail(denied ? 'رُفض إذن الكاميرا. فعّله من إعدادات المتصفح ثم حاول مرة أخرى.'
@@ -323,6 +345,11 @@
     }
   });
 })();
+</script>
+<script>
+  if ('serviceWorker' in navigator) {
+    addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  }
 </script>
 </body>
 </html>
