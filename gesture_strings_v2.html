@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>أوتار الإيماءات</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #07060d; overflow: hidden; font-family: system-ui, "Segoe UI", Tahoma, sans-serif; color: #f3e8ff; }
+  #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #hud { position: fixed; left: 0; right: 0; bottom: env(safe-area-inset-bottom, 0px); padding: 14px 16px 18px; text-align: center; pointer-events: none; font-size: 14px; line-height: 1.7; background: linear-gradient(transparent, rgba(7,6,13,.85)); transition: opacity .8s; }
+  #hud.hide { opacity: 0; }
+  #overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 18px; background: radial-gradient(circle at 50% 40%, #2e1065, #07060d 70%); z-index: 5; padding: 24px; box-sizing: border-box; text-align: center; }
+  #overlay h1 { margin: 0; font-size: 28px; text-shadow: 0 0 18px #a78bfa; }
+  #overlay p { margin: 0; max-width: 340px; line-height: 1.7; opacity: .9; }
+  #btn { font-size: 18px; padding: 14px 34px; border: 0; border-radius: 999px; background: linear-gradient(90deg, #7c3aed, #db2777); color: #fff; cursor: pointer; box-shadow: 0 0 24px rgba(168,85,247,.6); }
+  #err { color: #fca5a5; min-height: 1.5em; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="hud">ارفع يديك واجعل السبابة من كل يد طرفاً للوتر. المسافة بينهما تغيّر النغمة، ومرّر سبابتك عبر الوتر لتعزفه.</div>
+<div id="overlay">
+  <h1>أوتار الإيماءات</h1>
+  <p>اسمح للكاميرا بالوصول، ثم ارفع يديك واعزف بالحركة. يُفضل استخدام الهاتف أو الحاسوب بإضاءة جيدة.</p>
+  <button id="btn">ابدأ</button>
+  <div id="err"></div>
+</div>
+<video id="video" playsinline muted style="display:none"></video>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
+<script>
+(() => {
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d');
+  const video = document.getElementById('video');
+  const overlay = document.getElementById('overlay');
+  const errBox = document.getElementById('err');
+  const hud = document.getElementById('hud');
+  const DPR = Math.min(window.devicePixelRatio || 1, 2);
+  let W = 0, H = 0;
+
+  function resize() {
+    W = innerWidth; H = innerHeight;
+    canvas.width = W * DPR; canvas.height = H * DPR;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  addEventListener('resize', resize); resize();
+
+  // ---------- Audio ----------
+  let audio = null, master = null, reverb = null;
+  function setupAudio() {
+    audio = new (window.AudioContext || window.webkitAudioContext)();
+    master = audio.createGain(); master.gain.value = 0.8;
+    // Simple feedback delay for ambience
+    const delay = audio.createDelay(1.0); delay.delayTime.value = 0.28;
+    const fb = audio.createGain(); fb.gain.value = 0.35;
+    const wet = audio.createGain(); wet.gain.value = 0.3;
+    delay.connect(fb); fb.connect(delay); delay.connect(wet);
+    master.connect(audio.destination); wet.connect(audio.destination);
+    reverb = delay;
+    master.connect(delay);
+  }
+
+  function pluck(freq, strength) {
+    if (!audio) return;
+    const t = audio.currentTime;
+    const dur = 2.2;
+    const out = audio.createGain();
+    out.connect(master);
+    out.gain.setValueAtTime(0.0001, t);
+    out.gain.exponentialRampToValueAtTime(0.35 * (0.4 + strength * 0.6), t + 0.008);
+    out.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+    const filter = audio.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(900 + strength * 3500, t);
+    filter.frequency.exponentialRampToValueAtTime(400, t + dur);
+    filter.connect(out);
+
+    // Harmonic stack: fundamental + octave + fifth, detuned slightly for shimmer
+    const partials = [[1, 1], [2, 0.5], [3, 0.25], [4, 0.12]];
+    partials.forEach(([mult, amp]) => {
+      const o = audio.createOscillator();
+      o.type = mult === 1 ? 'sawtooth' : 'sine';
+      o.frequency.value = freq * mult;
+      o.detune.value = (Math.random() - 0.5) * 8;
+      const g = audio.createGain(); g.gain.value = amp * 0.5;
+      o.connect(g); g.connect(filter);
+      o.start(t); o.stop(t + dur + 0.1);
+    });
+
+    // Short noise click for the "pick" attack
+    const len = Math.floor(audio.sampleRate * 0.02);
+    const buf = audio.createBuffer(1, len, audio.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const noise = audio.createBufferSource(); noise.buffer = buf;
+    const ng = audio.createGain(); ng.gain.value = 0.15 * strength;
+    noise.connect(ng); ng.connect(out);
+    noise.start(t);
+  }
+
+  // Soft ambient pad that follows the string tension (drone)
+  let drone = null;
+  function startDrone() {
+    if (!audio || drone) return;
+    const o1 = audio.createOscillator(), o2 = audio.createOscillator();
+    o1.type = 'sine'; o2.type = 'triangle';
+    o1.frequency.value = 110; o2.frequency.value = 110.5;
+    const g = audio.createGain(); g.gain.value = 0;
+    const lp = audio.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 600;
+    o1.connect(lp); o2.connect(lp); lp.connect(g); g.connect(master);
+    o1.start(); o2.start();
+    drone = { o1, o2, g, lp };
+  }
+  function updateDrone(freq, active) {
+    if (!drone) return;
+    const t = audio.currentTime;
+    drone.o1.frequency.setTargetAtTime(freq / 2, t, 0.2);
+    drone.o2.frequency.setTargetAtTime(freq / 2 + 0.6, t, 0.2);
+    drone.g.gain.setTargetAtTime(active ? 0.05 : 0, t, 0.3);
+  }
+
+  // ---------- Tracking state ----------
+  let hands = [];
+  let prevTips = [];
+  let lastPluck = 0;
+  let particles = [];
+  let stringAmp = 0, stringFreq = 0, stringPhase = 0;
+  let lastFrame = performance.now();
+  let hudHidden = false;
+
+  // Video background, drawn faintly mirrored
+  function drawVideo() {
+    if (video.readyState < 2) return;
+    ctx.save();
+    ctx.globalAlpha = 0.22;
+    ctx.translate(W, 0); ctx.scale(-1, 1);
+    const vw = video.videoWidth, vh = video.videoHeight;
+    const scale = Math.max(W / vw, H / vh);
+    const dw = vw * scale, dh = vh * scale;
+    ctx.drawImage(video, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    ctx.restore();
+  }
+
+  function background(t) {
+    const g = ctx.createRadialGradient(W * 0.5, H * 0.4, 0, W * 0.5, H * 0.5, Math.max(W, H));
+    g.addColorStop(0, 'rgba(46,16,101,0.45)');
+    g.addColorStop(1, 'rgba(7,6,13,0.9)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  function toScreen(p) { return { x: (1 - p.x) * W, y: p.y * H }; }
+  function side(px, py, ax, ay, bx, by) { return (bx - ax) * (py - ay) - (by - ay) * (px - ax); }
+
+  function drawString(a, b, amp, phase) {
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const nx = -(b.y - a.y) / (len || 1), ny = (b.x - a.x) / (len || 1);
+    const N = 60;
+    const layers = [
+      { w: 14, color: 'rgba(168,85,247,0.25)' },
+      { w: 6, color: 'rgba(217,70,239,0.5)' },
+      { w: 2.5, color: '#f5d0fe' }
+    ];
+    layers.forEach(L => {
+      ctx.beginPath();
+      for (let i = 0; i <= N; i++) {
+        const u = i / N;
+        const wave = Math.sin(Math.PI * u) * amp * Math.sin(phase + u * Math.PI * 3);
+        const x = a.x + (b.x - a.x) * u + nx * wave;
+        const y = a.y + (b.y - a.y) * u + ny * wave;
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      }
+      ctx.lineWidth = L.w; ctx.strokeStyle = L.color;
+      ctx.lineCap = 'round'; ctx.stroke();
+    });
+  }
+
+  function drawHands() {
+    hands.forEach(h => {
+      const tip = h.landmarks[8];
+      ctx.save();
+      ctx.shadowColor = h.pinch ? '#f0abfc' : '#4ade80';
+      ctx.shadowBlur = 12;
+      h.landmarks.forEach((p, i) => {
+        ctx.beginPath();
+        ctx.fillStyle = i === 8 ? '#fde68a' : 'rgba(74,222,128,0.85)';
+        ctx.arc(p.x, p.y, i === 8 ? 6 : 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.restore();
+    });
+  }
+
+  function drawParticles() {
+    particles = particles.filter(p => p.life > 0);
+    particles.forEach(p => {
+      p.x += p.vx; p.y += p.vy; p.vy += 0.08; p.life -= 0.03;
+      ctx.globalAlpha = Math.max(0, p.life);
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+  }
+
+  function burst(x, y, strength) {
+    const colors = ['#e9d5ff', '#f0abfc', '#c4b5fd', '#fde68a'];
+    for (let k = 0; k < 18; k++) {
+      const ang = Math.random() * Math.PI * 2;
+      const sp = 1 + Math.random() * 4 * (0.5 + strength);
+      particles.push({ x, y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp - 1,
+        life: 1, r: 1.5 + Math.random() * 2.5, color: colors[k % colors.length] });
+    }
+  }
+
+  // ---------- Frame handling ----------
+  function onResults(results) {
+    hands = (results.multiHandLandmarks || []).map(lm => {
+      const landmarks = lm.map(toScreen);
+      const pinch = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y) < 0.05;
+      return { landmarks, pinch, tip: landmarks[8] };
+    });
+
+    const now = performance.now();
+    const dt = Math.min(0.05, (now - lastFrame) / 1000); lastFrame = now;
+    stringPhase += dt * 40;
+
+    // Background layers
+    ctx.clearRect(0, 0, W, H);
+    background();
+    ctx.globalAlpha = 1;
+    drawVideo();
+    ctx.fillStyle = 'rgba(7,6,13,0.35)';
+    ctx.fillRect(0, 0, W, H);
+
+    let active = false;
+    if (hands.length === 2) {
+      active = true;
+      const a = hands[0].tip, b = hands[1].tip;
+      const distN = Math.hypot(b.x - a.x, b.y - a.y) / W;
+      const freq = 110 + Math.min(1, Math.max(0, (distN - 0.05) / 0.6)) * 440;
+      stringFreq = freq;
+
+      // Pluck detection: tip crosses the segment with enough speed
+      hands.forEach((h, i) => {
+        const prev = prevTips[i];
+        if (prev) {
+          const s0 = side(prev.x, prev.y, a.x, a.y, b.x, b.y);
+          const s1 = side(h.tip.x, h.tip.y, a.x, a.y, b.x, b.y);
+          const speed = Math.hypot(h.tip.x - prev.x, h.tip.y - prev.y) / W;
+          if (s0 * s1 < 0 && speed > 0.012 && now - lastPluck > 120) {
+            // Where the tip crossed: parameter along the string, must be inside 0..1
+            const ix = (prev.x + h.tip.x) / 2, iy = (prev.y + h.tip.y) / 2;
+            const dx = b.x - a.x, dy = b.y - a.y;
+            const u = ((ix - a.x) * dx + (iy - a.y) * dy) / (dx * dx + dy * dy);
+            if (u > 0 && u < 1) {
+              lastPluck = now;
+              const strength = Math.min(1, speed * 12);
+              pluck(freq * (1 + (u - 0.5) * 0.02), strength);
+              stringAmp = 18 + strength * 26;
+              burst(ix, iy, strength);
+            }
+          }
+        }
+        prevTips[i] = h.tip;
+      });
+
+      // Draw string
+      drawString(a, b, stringAmp, stringPhase);
+      stringAmp *= Math.pow(0.02, dt);
+    } else {
+      prevTips = [];
+      stringAmp *= Math.pow(0.02, dt);
+      if (stringAmp > 0.2) drawString({ x: W * 0.2, y: H * 0.5 }, { x: W * 0.8, y: H * 0.5 }, stringAmp, stringPhase);
+    }
+
+    updateDrone(stringFreq || 110, active);
+    drawHands();
+    drawParticles();
+
+    if (active && !hudHidden) { hud.classList.add('hide'); hudHidden = true; }
+  }
+
+  // ---------- Startup ----------
+  function fail(msg) {
+    errBox.textContent = msg;
+    document.getElementById('btn').disabled = false;
+  }
+
+  if (typeof Hands === 'undefined' || typeof Camera === 'undefined') {
+    document.getElementById('btn').disabled = true;
+    errBox.textContent = 'تعذّر تحميل مكتبة التتبع. تحقق من اتصال الإنترنت ثم أعد تحميل الصفحة.';
+  }
+
+  document.getElementById('btn').addEventListener('click', async () => {
+    const btn = document.getElementById('btn');
+    btn.disabled = true; errBox.textContent = 'جارٍ تشغيل الكاميرا...';
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('المتصفح لا يدعم الكاميرا. جرّب Chrome أو Safari.');
+      }
+      setupAudio();
+      await audio.resume();
+      startDrone();
+
+      const hands = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${f}` });
+      hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.5 });
+      hands.onResults(onResults);
+
+      const cam = new Camera(video, {
+        onFrame: async () => { await hands.send({ image: video }); },
+        width: 640, height: 480, facingMode: 'user'
+      });
+      await cam.start();
+      overlay.style.display = 'none';
+    } catch (e) {
+      const denied = e && (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError');
+      fail(denied ? 'رُفض إذن الكاميرا. فعّله من إعدادات المتصفح ثم حاول مرة أخرى.'
+                  : (e.message || 'حدث خطأ غير متوقع أثناء تشغيل الكاميرا.'));
+    }
+  });
+})();
+</script>
+</body>
+</html>
