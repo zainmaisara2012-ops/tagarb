@@ -108,7 +108,9 @@
   const DPR = Math.min(window.devicePixelRatio || 1, 1.5);
   const MAX_STRINGS = 6;
   const PENTA = [0, 2, 4, 7, 9];
-  const PINCH_DIST = 0.08;
+  const PINCH_RATIO = 0.3;        // thumb-index distance relative to hand size
+  const PINCH_HOLD = 6;           // frames the pinch must be held before it counts
+  let pinchFrames = 0;
 
   // Instrument presets: how each one sounds
   const INSTRUMENTS = {
@@ -383,7 +385,8 @@
   function onResults(results) {
     hands = (results.multiHandLandmarks || []).map(lm => {
       const landmarks = lm.map(toScreen);
-      const pinch = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y) < PINCH_DIST;
+      const handSize = Math.hypot(lm[9].x - lm[0].x, lm[9].y - lm[0].y) || 1;
+      const pinch = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y) / handSize < PINCH_RATIO;
       return { landmarks, pinch, tip: landmarks[8] };
     });
 
@@ -404,12 +407,13 @@
 
     const anyPinch = hands.some(h => h.pinch);
     const bothPinch = hands.length === 2 && hands.every(h => h.pinch);
+    pinchFrames = anyPinch ? pinchFrames + 1 : 0;
 
     if (bothPinch && !bothWasDown) {
       strings.forEach(s => burst((s.a.x + s.b.x) / 2, (s.a.y + s.b.y) / 2, 0.8, s.hue));
       strings = [];
       if (audio) playChime(220);
-    } else if (anyPinch && !pinchWasDown && !bothPinch && lastPair && now - lastPair.t < 1000) {
+    } else if (pinchFrames === PINCH_HOLD && !bothPinch && lastPair && now - lastPair.t < 1000) {
       if (strings.length >= MAX_STRINGS) strings.shift();
       const { a, b } = lastPair;
       const freq = snap(freqFromDistance(a, b));
