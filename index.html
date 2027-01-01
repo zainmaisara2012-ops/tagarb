@@ -134,7 +134,7 @@
   let strings = [];
   let nextHue = 260;
   let hands = [];
-  let prevTips = [];
+  let prevTips = {};
   let lastPair = null;
   let pinchWasDown = false, bothWasDown = false;
   let quantize = false;
@@ -383,11 +383,12 @@
 
   // ---------- Frame logic ----------
   function onResults(results) {
-    hands = (results.multiHandLandmarks || []).map(lm => {
+    hands = (results.multiHandLandmarks || []).map((lm, idx) => {
       const landmarks = lm.map(toScreen);
       const handSize = Math.hypot(lm[9].x - lm[0].x, lm[9].y - lm[0].y) || 1;
       const pinch = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y) / handSize < PINCH_RATIO;
-      return { landmarks, pinch, tip: landmarks[8] };
+      const label = results.multiHandedness && results.multiHandedness[idx] ? results.multiHandedness[idx].label : String(idx);
+      return { landmarks, pinch, tip: landmarks[8], label };
     });
 
     const now = performance.now();
@@ -427,7 +428,7 @@
 
     if (hands.length > 0 && strings.length) {
       hands.forEach((h, i) => {
-        const prev = prevTips[i];
+        const prev = prevTips[h.label];
         if (prev && now - lastPluck > 100) {
           const speed = Math.hypot(h.tip.x - prev.x, h.tip.y - prev.y) / W;
           if (speed > 0.012) {
@@ -452,10 +453,10 @@
             }
           }
         }
-        prevTips[i] = h.tip;
+        prevTips[h.label] = h.tip;
       });
     } else {
-      prevTips = [];
+      prevTips = {};
     }
 
     strings.forEach(s => {
@@ -503,16 +504,18 @@
   async function openCamera() {
     if (stream) stream.getTracks().forEach(t => t.stop());
     const want = facing === 'user' ? 'user' : 'environment';
+    const portrait = innerHeight >= innerWidth;
+    const VW = portrait ? 360 : 480, VH = portrait ? 480 : 360;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: { exact: want }, width: { ideal: 480 }, height: { ideal: 360 } }
+        video: { facingMode: { exact: want }, width: { ideal: VW }, height: { ideal: VH } }
       });
     } catch (e) {
       if (e && (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError')) throw e;
       stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: want, width: { ideal: 480 }, height: { ideal: 360 } }
+        video: { facingMode: want, width: { ideal: VW }, height: { ideal: VH } }
       });
     }
     video.srcObject = stream;
