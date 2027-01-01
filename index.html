@@ -413,9 +413,10 @@
       strings.forEach(s => burst((s.a.x + s.b.x) / 2, (s.a.y + s.b.y) / 2, 0.8, s.hue));
       strings = [];
       if (audio) playChime(220);
-    } else if (pinchFrames === PINCH_HOLD && !bothPinch && lastPair && now - lastPair.t < 1000) {
+    } else if (pinchFrames === PINCH_HOLD && hands.length === 2 && !bothPinch) {
       if (strings.length >= MAX_STRINGS) strings.shift();
-      const { a, b } = lastPair;
+      const a = { x: hands[0].tip.x, y: hands[0].tip.y };
+      const b = { x: hands[1].tip.x, y: hands[1].tip.y };
       const freq = snap(freqFromDistance(a, b));
       strings.push({ a: { ...a }, b: { ...b }, freq, amp: 0, glow: 0, hue: nextHue });
       nextHue = (nextHue + 55) % 360;
