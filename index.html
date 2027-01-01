@@ -10,36 +10,84 @@
 <meta name="theme-color" content="#7c3aed">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <style>
-  :root { color-scheme: dark; }
+  :root { color-scheme: dark; --glow: #a78bfa; --pink: #f472b6; }
+  * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: #07060d; overflow: hidden; font-family: system-ui, "Segoe UI", Tahoma, sans-serif; color: #f3e8ff; }
   #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-  #hud { position: fixed; left: 0; right: 0; bottom: env(safe-area-inset-bottom, 0px); padding: 14px 16px 18px; text-align: center; pointer-events: none; font-size: 14px; line-height: 1.8; background: linear-gradient(transparent, rgba(7,6,13,.85)); transition: opacity .8s; }
+
+  /* Intro */
+  #overlay { position: fixed; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; padding: 24px; transition: opacity .6s, visibility .6s; }
+  #overlay.hidden { opacity: 0; visibility: hidden; }
+  .card { width: min(92vw, 380px); padding: 28px 22px 24px; border-radius: 28px; text-align: center;
+    background: rgba(18, 12, 34, .55); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(196,181,253,.18); box-shadow: 0 30px 80px rgba(0,0,0,.5), 0 0 60px rgba(124,58,237,.25); }
+  .logo { width: 84px; height: 84px; margin: 0 auto 14px; display: block; filter: drop-shadow(0 0 16px rgba(167,139,250,.8)); animation: float 4s ease-in-out infinite; }
+  h1 { margin: 0; font-size: 30px; letter-spacing: .5px; background: linear-gradient(90deg, #e9d5ff, #f0abfc, #fbcfe8); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .sub { margin: 8px 0 18px; font-size: 14px; opacity: .8; line-height: 1.7; }
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 18px; }
+  .step { padding: 12px 6px; border-radius: 16px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.07); font-size: 12px; line-height: 1.5; }
+  .step b { display: block; font-size: 22px; margin-bottom: 4px; }
+  .label { font-size: 13px; opacity: .75; margin-bottom: 8px; }
+  .instruments { display: flex; gap: 8px; justify-content: center; margin-bottom: 20px; flex-wrap: wrap; }
+  .inst { flex: 1; min-width: 86px; padding: 10px 8px; border-radius: 14px; border: 1px solid rgba(196,181,253,.25); background: rgba(255,255,255,.03); color: #e9d5ff; font-size: 14px; cursor: pointer; transition: all .2s; }
+  .inst small { display: block; font-size: 11px; opacity: .6; margin-top: 2px; }
+  .inst.on { background: linear-gradient(135deg, rgba(124,58,237,.6), rgba(219,39,119,.5)); border-color: transparent; box-shadow: 0 0 18px rgba(168,85,247,.5); }
+  #btn { width: 100%; font-size: 18px; padding: 15px; border: 0; border-radius: 16px; background: linear-gradient(90deg, #7c3aed, #db2777); color: #fff; cursor: pointer; box-shadow: 0 0 28px rgba(168,85,247,.55); animation: pulse 2.2s ease-in-out infinite; }
+  #btn:disabled { opacity: .6; animation: none; }
+  #err { color: #fca5a5; min-height: 1.5em; margin-top: 10px; font-size: 13px; }
+
+  /* HUD and chips */
+  #hud { position: fixed; left: 0; right: 0; bottom: env(safe-area-inset-bottom, 0px); padding: 16px 18px 20px; text-align: center; pointer-events: none; font-size: 14px; line-height: 1.8; background: linear-gradient(transparent, rgba(7,6,13,.9)); transition: opacity .8s; }
   #hud.hide { opacity: 0; }
-  #overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 18px; background: radial-gradient(circle at 50% 40%, #2e1065, #07060d 70%); z-index: 5; padding: 24px; box-sizing: border-box; text-align: center; }
-  #overlay h1 { margin: 0; font-size: 28px; text-shadow: 0 0 18px #a78bfa; }
-  #overlay p { margin: 0; max-width: 340px; line-height: 1.7; opacity: .9; }
-  #btn { font-size: 18px; padding: 14px 34px; border: 0; border-radius: 999px; background: linear-gradient(90deg, #7c3aed, #db2777); color: #fff; cursor: pointer; box-shadow: 0 0 24px rgba(168,85,247,.6); }
-  #btn:disabled { opacity: .6; }
-  #err { color: #fca5a5; min-height: 1.5em; }
-  .chip { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 12px); z-index: 4; font-size: 13px; padding: 9px 14px; border: 0; border-radius: 999px; background: rgba(15,10,30,.7); color: #f3e8ff; box-shadow: 0 0 14px rgba(168,85,247,.5); cursor: pointer; display: none; }
+  .chip { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 12px); z-index: 4; font-size: 13px; padding: 9px 14px; border: 0; border-radius: 999px; background: rgba(15,10,30,.7); color: #f3e8ff; box-shadow: 0 0 14px rgba(168,85,247,.5); cursor: pointer; display: none; backdrop-filter: blur(6px); }
   #switch { right: 12px; }
   #scale { left: 12px; }
+  #instChip { left: 50%; transform: translateX(-50%); }
   #status { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 60px); left: 50%; transform: translateX(-50%); z-index: 3; font-size: 13px; opacity: .85; pointer-events: none; display: none; background: rgba(15,10,30,.5); padding: 4px 12px; border-radius: 999px; white-space: nowrap; }
+
+  @keyframes float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+  @keyframes pulse { 0%,100% { box-shadow: 0 0 20px rgba(168,85,247,.45); } 50% { box-shadow: 0 0 36px rgba(219,39,119,.6); } }
 </style>
 </head>
 <body>
 <canvas id="stage"></canvas>
-<div id="hud">
-  قرّب السبابتين لتشكيل وتر. قرصة (الإبهام على السبابة) تعلّقه في الهواء. مرّر سبابتك عبر أي وتر معلّق لتعزفه. قرصة باليدين معاً تمسح كل الأوتار.
-</div>
+
 <div id="overlay">
-  <h1>أوتار الإيماءات</h1>
-  <p>اسمح للكاميرا بالوصول، ثم ارفع يديك واعزف بالحركة. يُفضل استخدام الهاتف أو الحاسوب بإضاءة جيدة.</p>
-  <button id="btn">ابدأ</button>
-  <div id="err"></div>
+  <div class="card">
+    <svg class="logo" viewBox="0 0 120 120" aria-hidden="true">
+      <defs>
+        <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f0abfc"/><stop offset="1" stop-color="#7c3aed"/></linearGradient>
+      </defs>
+      <path d="M18 70 Q60 20 102 70" fill="none" stroke="url(#lg)" stroke-width="5" stroke-linecap="round"/>
+      <path d="M18 78 Q60 40 102 78" fill="none" stroke="#c084fc" stroke-width="2.5" stroke-linecap="round" opacity=".7"/>
+      <circle cx="18" cy="70" r="7" fill="#fde68a"/>
+      <circle cx="102" cy="70" r="7" fill="#fde68a"/>
+    </svg>
+    <h1>أوتار الإيماءات</h1>
+    <p class="sub">عزف على الأوتار بحركات يديك،<br>بس ارفع يديك ومرّر السبابة.</p>
+
+    <div class="steps">
+      <div class="step"><b>☝️</b>رفع السبابتين لتشكيل وتر</div>
+      <div class="step"><b>🤏</b>قرصة لتعليقه في الهواء</div>
+      <div class="step"><b>🎶</b>مرّر السبابة لتعزف</div>
+    </div>
+
+    <div class="label">اختر الآلة</div>
+    <div class="instruments" id="instruments">
+      <button class="inst on" data-inst="oud">عود<small>دافئ</small></button>
+      <button class="inst" data-inst="violin">كمان<small>ممتد</small></button>
+      <button class="inst" data-inst="harp">قيثارة<small>صافٍ</small></button>
+    </div>
+
+    <button id="btn">ابدأ العزف</button>
+    <div id="err"></div>
+  </div>
 </div>
+
+<div id="hud">قرّب السبابتين لتشكيل وتر. قرصة (الإبهام على السبابة) تعلّقه. مرّر سبابتك عبر الوتر لتعزف. قرصة باليدين تمسح كل الأوتار.</div>
 <video id="video" playsinline muted style="display:none"></video>
 <button id="switch" class="chip">الكاميرا الخلفية</button>
+<button id="instChip" class="chip">عود</button>
 <button id="scale" class="chip">السلم: حر</button>
 <div id="status"></div>
 
@@ -55,11 +103,20 @@
   const statusEl = document.getElementById('status');
   const switchBtn = document.getElementById('switch');
   const scaleBtn = document.getElementById('scale');
+  const instChip = document.getElementById('instChip');
   const btn = document.getElementById('btn');
   const DPR = Math.min(window.devicePixelRatio || 1, 1.5);
   const MAX_STRINGS = 6;
   const PENTA = [0, 2, 4, 7, 9];
   const PINCH_DIST = 0.08;
+
+  // Instrument presets: how each one sounds
+  const INSTRUMENTS = {
+    oud:    { name: 'عود',    wave: 'triangle', partials: [[1, 1], [2, 0.35], [3, 0.12]], dur: 1.8, lp: 1400, decayLp: 350,  noise: 0.22, vibrato: 0,   label: 'عود' },
+    violin: { name: 'كمان',   wave: 'sawtooth', partials: [[1, 0.9], [2, 0.45], [3, 0.3], [4, 0.15]], dur: 2.6, lp: 2600, decayLp: 1200, noise: 0.05, vibrato: 5.5, label: 'كمان' },
+    harp:   { name: 'قيثارة', wave: 'sine',     partials: [[1, 1], [2, 0.3], [3, 0.08], [5, 0.04]], dur: 3.0, lp: 5000, decayLp: 2500, noise: 0.12, vibrato: 0,   label: 'قيثارة' }
+  };
+  let instrument = 'oud';
 
   let W = 0, H = 0;
   function resize() {
@@ -70,12 +127,13 @@
   addEventListener('resize', resize); resize();
 
   // ---------- State ----------
+  let started = false;
   let facing = 'user';
   let strings = [];
   let nextHue = 260;
   let hands = [];
   let prevTips = [];
-  let lastPair = null;             // last frame where both index fingers were seen
+  let lastPair = null;
   let pinchWasDown = false, bothWasDown = false;
   let quantize = false;
   let particles = [];
@@ -84,15 +142,17 @@
   let lastFrame = performance.now();
   let hudHidden = false;
   let lastStatus = '';
+  let pulse = 0;                  // background pulse on each pluck
+  let stars = Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.random(), r: Math.random() * 1.6 + 0.3, s: Math.random() * 0.5 + 0.2 }));
 
   // ---------- Audio ----------
-  let audio = null, master = null;
+  let audio = null, master = null, delayIn = null;
   function setupAudio() {
     audio = new (window.AudioContext || window.webkitAudioContext)();
-    master = audio.createGain(); master.gain.value = 0.8;
-    const delay = audio.createDelay(1.0); delay.delayTime.value = 0.28;
-    const fb = audio.createGain(); fb.gain.value = 0.35;
-    const wet = audio.createGain(); wet.gain.value = 0.3;
+    master = audio.createGain(); master.gain.value = 0.85;
+    const delay = audio.createDelay(1.0); delay.delayTime.value = 0.3;
+    const fb = audio.createGain(); fb.gain.value = 0.32;
+    const wet = audio.createGain(); wet.gain.value = 0.28;
     delay.connect(fb); fb.connect(delay); delay.connect(wet);
     master.connect(audio.destination); wet.connect(audio.destination);
     master.connect(delay);
@@ -100,26 +160,48 @@
 
   function pluck(freq, strength) {
     if (!audio) return;
+    const p = INSTRUMENTS[instrument];
     const t = audio.currentTime;
-    const dur = 2.0;
+    const dur = p.dur;
     const out = audio.createGain();
     out.connect(master);
     out.gain.setValueAtTime(0.0001, t);
-    out.gain.exponentialRampToValueAtTime(0.32 * (0.4 + strength * 0.6), t + 0.008);
+    out.gain.exponentialRampToValueAtTime(0.3 * (0.4 + strength * 0.6), t + 0.01);
     out.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+    // Tone color: brightness follows the pluck strength, then darkens as it fades
     const filter = audio.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(900 + strength * 3500, t);
-    filter.frequency.exponentialRampToValueAtTime(400, t + dur);
+    filter.frequency.setValueAtTime(p.lp * (0.6 + strength * 0.6), t);
+    filter.frequency.exponentialRampToValueAtTime(p.decayLp, t + dur);
     filter.connect(out);
-    [[1, 1], [2, 0.5], [3, 0.25]].forEach(([mult, amp]) => {
+
+    p.partials.forEach(([mult, amp]) => {
       const o = audio.createOscillator();
-      o.type = mult === 1 ? 'sawtooth' : 'sine';
+      o.type = mult === 1 ? p.wave : 'sine';
       o.frequency.value = freq * mult;
-      const g = audio.createGain(); g.gain.value = amp * 0.5;
+      o.detune.value = (Math.random() - 0.5) * 6;
+      const g = audio.createGain(); g.gain.value = amp * 0.45;
       o.connect(g); g.connect(filter);
+      // Violin: gentle vibrato
+      if (p.vibrato && mult === 1) {
+        const lfo = audio.createOscillator(); lfo.frequency.value = p.vibrato;
+        const depth = audio.createGain(); depth.gain.value = freq * 0.006;
+        lfo.connect(depth); depth.connect(o.frequency); lfo.start(t); lfo.stop(t + dur + 0.1);
+      }
       o.start(t); o.stop(t + dur + 0.1);
     });
+
+    if (p.noise > 0) {
+      const len = Math.floor(audio.sampleRate * 0.02);
+      const buf = audio.createBuffer(1, len, audio.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+      const noise = audio.createBufferSource(); noise.buffer = buf;
+      const ng = audio.createGain(); ng.gain.value = p.noise * (0.5 + strength);
+      noise.connect(ng); ng.connect(out);
+      noise.start(t);
+    }
   }
 
   function playChime(freq) {
@@ -128,10 +210,10 @@
     const o = audio.createOscillator(); o.type = 'sine'; o.frequency.value = freq * 2;
     const g = audio.createGain();
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.18, t + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.8);
+    g.gain.exponentialRampToValueAtTime(0.16, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.9);
     o.connect(g); g.connect(master);
-    o.start(t); o.stop(t + 0.9);
+    o.start(t); o.stop(t + 1.0);
   }
 
   let drone = null;
@@ -151,7 +233,7 @@
     const t = audio.currentTime;
     drone.o1.frequency.setTargetAtTime(freq / 2, t, 0.2);
     drone.o2.frequency.setTargetAtTime(freq / 2 + 0.6, t, 0.2);
-    drone.g.gain.setTargetAtTime(active ? 0.05 : 0, t, 0.3);
+    drone.g.gain.setTargetAtTime(active ? 0.04 : 0, t, 0.3);
   }
 
   // ---------- Helpers ----------
@@ -174,18 +256,28 @@
   }
 
   // ---------- Drawing ----------
-  function background() {
-    const g = ctx.createRadialGradient(W * 0.5, H * 0.4, 0, W * 0.5, H * 0.5, Math.max(W, H));
-    g.addColorStop(0, 'rgba(46,16,101,0.45)');
-    g.addColorStop(1, 'rgba(7,6,13,0.9)');
+  function background(t) {
+    const g = ctx.createRadialGradient(W * 0.5, H * 0.38, 0, W * 0.5, H * 0.5, Math.max(W, H) * 0.9);
+    const k = 0.45 + pulse * 0.35;
+    g.addColorStop(0, `rgba(88,28,135,${k})`);
+    g.addColorStop(0.5, 'rgba(30,12,60,0.75)');
+    g.addColorStop(1, 'rgba(7,6,13,0.95)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, W, H);
+    // Stars
+    stars.forEach(s => {
+      const tw = 0.4 + 0.6 * Math.abs(Math.sin(t * 0.001 * s.s + s.x * 10));
+      ctx.globalAlpha = 0.25 * tw;
+      ctx.fillStyle = '#e9d5ff';
+      ctx.beginPath(); ctx.arc(s.x * W, s.y * H, s.r, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.globalAlpha = 1;
   }
 
   function drawVideo() {
     if (video.readyState < 2 || !video.videoWidth) return;
     ctx.save();
-    ctx.globalAlpha = 0.75;
+    ctx.globalAlpha = 0.7;
     if (facing === 'user') { ctx.translate(W, 0); ctx.scale(-1, 1); }
     const vw = video.videoWidth, vh = video.videoHeight;
     const scale = Math.max(W / vw, H / vh);
@@ -199,9 +291,9 @@
     const nx = -(b.y - a.y) / len, ny = (b.x - a.x) / len;
     const N = 60;
     const layers = [
-      { w: 16, c: `hsla(${hue}, 95%, 65%, ${0.18 * alpha})` },
-      { w: 6,  c: `hsla(${hue}, 95%, 75%, ${0.55 * alpha})` },
-      { w: 2.2, c: `hsla(${hue}, 100%, 93%, ${alpha})` }
+      { w: 18, c: `hsla(${hue}, 95%, 65%, ${0.14 * alpha})` },
+      { w: 7,  c: `hsla(${hue}, 95%, 75%, ${0.45 * alpha})` },
+      { w: 2.2, c: `hsla(${hue}, 100%, 94%, ${alpha})` }
     ];
     layers.forEach(L => {
       ctx.beginPath();
@@ -216,9 +308,13 @@
       ctx.lineWidth = L.w; ctx.strokeStyle = L.c; ctx.lineCap = 'round';
       ctx.stroke();
     });
+    // Glowing anchor pegs
     [a, b].forEach(p => {
-      ctx.beginPath(); ctx.fillStyle = `hsla(${hue}, 100%, 85%, ${alpha})`;
-      ctx.arc(p.x, p.y, 4, 0, Math.PI * 2); ctx.fill();
+      ctx.save();
+      ctx.shadowColor = `hsl(${hue}, 100%, 70%)`; ctx.shadowBlur = 14;
+      ctx.beginPath(); ctx.fillStyle = `hsla(${hue}, 100%, 88%, ${alpha})`;
+      ctx.arc(p.x, p.y, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
     });
   }
 
@@ -229,7 +325,7 @@
       ctx.shadowBlur = 10;
       h.landmarks.forEach((p, i) => {
         ctx.beginPath();
-        ctx.fillStyle = i === 8 ? '#fde68a' : 'rgba(74,222,128,0.85)';
+        ctx.fillStyle = i === 8 ? '#fde68a' : 'rgba(74,222,128,0.8)';
         ctx.arc(p.x, p.y, i === 8 ? 6 : 3.5, 0, Math.PI * 2);
         ctx.fill();
       });
@@ -267,7 +363,23 @@
     }
   }
 
-  // ---------- Frame logic (runs whenever tracking returns results) ----------
+  // Idle animation behind the intro card: floating strings
+  let idleRaf = null;
+  function idleLoop(t) {
+    if (started) return;
+    ctx.clearRect(0, 0, W, H);
+    background(t);
+    const phase = t * 0.0016;
+    for (let k = 0; k < 3; k++) {
+      const y = H * (0.3 + k * 0.2);
+      const a = { x: W * 0.08, y: y + Math.sin(phase + k) * 20 };
+      const b = { x: W * 0.92, y: y - Math.sin(phase + k) * 20 };
+      drawString(a, b, 10 + Math.sin(phase * 2 + k) * 4, t * 0.004 + k, 26, 260 + k * 55, 0.45);
+    }
+    idleRaf = requestAnimationFrame(idleLoop);
+  }
+
+  // ---------- Frame logic ----------
   function onResults(results) {
     hands = (results.multiHandLandmarks || []).map(lm => {
       const landmarks = lm.map(toScreen);
@@ -278,14 +390,14 @@
     const now = performance.now();
     const dt = Math.min(0.05, (now - lastFrame) / 1000); lastFrame = now;
     stringPhase += dt * 40;
+    pulse *= Math.pow(0.04, dt);
 
     ctx.clearRect(0, 0, W, H);
-    background();
+    background(now);
     drawVideo();
-    ctx.fillStyle = 'rgba(7,6,13,0.08)';
+    ctx.fillStyle = 'rgba(7,6,13,0.1)';
     ctx.fillRect(0, 0, W, H);
 
-    // Remember the last place where both index fingers were visible
     if (hands.length === 2) {
       lastPair = { a: { x: hands[0].tip.x, y: hands[0].tip.y }, b: { x: hands[1].tip.x, y: hands[1].tip.y }, t: now };
     }
@@ -298,7 +410,6 @@
       strings = [];
       if (audio) playChime(220);
     } else if (anyPinch && !pinchWasDown && !bothPinch && lastPair && now - lastPair.t < 1000) {
-      // Hang a string using the last known positions of both index fingers
       if (strings.length >= MAX_STRINGS) strings.shift();
       const { a, b } = lastPair;
       const freq = snap(freqFromDistance(a, b));
@@ -309,7 +420,6 @@
     pinchWasDown = anyPinch;
     bothWasDown = bothPinch;
 
-    // Pluck detection on hung strings
     if (hands.length > 0 && strings.length) {
       hands.forEach((h, i) => {
         const prev = prevTips[i];
@@ -329,6 +439,7 @@
                   pluck(s.freq * (1 + (u - 0.5) * 0.01), st);
                   s.amp = 14 + st * 26;
                   s.glow = 1;
+                  pulse = 0.6 + st * 0.4;
                   burst(ix, iy, st, s.hue);
                   break;
                 }
@@ -348,7 +459,6 @@
       drawString(s.a, s.b, s.amp, stringPhase + s.hue * 0.01, 22, s.hue, 0.6 + 0.4 * s.glow);
     });
 
-    // Live dashed preview between the two index fingers
     if (hands.length === 2) {
       ctx.save();
       ctx.setLineDash([10, 10]);
@@ -369,7 +479,20 @@
     if (hands.length > 0 && !hudHidden) { hud.classList.add('hide'); hudHidden = true; }
   }
 
-  // ---------- Camera (own loop: works with rear camera and is lighter) ----------
+  // ---------- Instrument selection ----------
+  function setInstrument(key) {
+    instrument = key;
+    document.querySelectorAll('.inst').forEach(b => b.classList.toggle('on', b.dataset.inst === key));
+    instChip.textContent = INSTRUMENTS[key].label;
+  }
+  document.querySelectorAll('.inst').forEach(b => b.addEventListener('click', () => setInstrument(b.dataset.inst)));
+  instChip.addEventListener('click', () => {
+    const keys = Object.keys(INSTRUMENTS);
+    setInstrument(keys[(keys.indexOf(instrument) + 1) % keys.length]);
+    if (audio) playChime(330);
+  });
+
+  // ---------- Camera ----------
   let handsModel = null, stream = null, running = false, busy = false, lastSend = 0;
 
   async function openCamera() {
@@ -382,7 +505,6 @@
       });
     } catch (e) {
       if (e && (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError')) throw e;
-      // Fallback: let the device choose if the exact lens is not available
       stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: { facingMode: want, width: { ideal: 480 }, height: { ideal: 360 } }
@@ -395,7 +517,7 @@
   function loop(ts) {
     requestAnimationFrame(loop);
     if (!running || !handsModel || busy || video.readyState < 2) return;
-    if (ts - lastSend < 33) return;   // ~30 fps for tracking
+    if (ts - lastSend < 33) return;
     busy = true; lastSend = ts;
     handsModel.send({ image: video }).catch(() => {}).finally(() => { busy = false; });
   }
@@ -404,9 +526,8 @@
     const prevFacing = facing;
     facing = facing === 'user' ? 'environment' : 'user';
     switchBtn.textContent = facing === 'user' ? 'الكاميرا الخلفية' : 'الكاميرا الأمامية';
-    try {
-      await openCamera();
-    } catch (e) {
+    try { await openCamera(); }
+    catch (e) {
       facing = prevFacing;
       switchBtn.textContent = facing === 'user' ? 'الكاميرا الخلفية' : 'الكاميرا الأمامية';
       errBox.textContent = 'تعذّر فتح الكاميرا الخلفية على هذا الجهاز.';
@@ -424,7 +545,7 @@
   }
 
   btn.addEventListener('click', async () => {
-    btn.disabled = true; errBox.textContent = 'جارٍ تشغيل الكاميرا...';
+    btn.disabled = true; btn.textContent = 'جارٍ تشغيل الكاميرا...'; errBox.textContent = '';
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         throw new Error('المتصفح لا يدعم الكاميرا. جرّب Chrome أو Safari.');
@@ -439,17 +560,23 @@
 
       await openCamera();
       running = true;
+      started = true;
+      cancelAnimationFrame(idleRaf);
       requestAnimationFrame(loop);
-      overlay.style.display = 'none';
+      overlay.classList.add('hidden');
       switchBtn.style.display = 'block';
+      instChip.style.display = 'block';
       scaleBtn.style.display = 'block';
     } catch (e) {
-      btn.disabled = false;
+      btn.disabled = false; btn.textContent = 'ابدأ العزف';
       const denied = e && (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError');
       errBox.textContent = denied ? 'رُفض إذن الكاميرا. فعّله من إعدادات المتصفح ثم حاول مرة أخرى.'
                                   : (e.message || 'حدث خطأ غير متوقع أثناء تشغيل الكاميرا.');
     }
   });
+
+  // Start idle animation behind the intro
+  idleRaf = requestAnimationFrame(idleLoop);
 })();
 </script>
 <script>
